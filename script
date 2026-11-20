@@ -1,0 +1,35 @@
+# container name setup
+:local c "amneziawg-mikrotik"
+:local helper "/bin/sh /etc/amnezia/amneziawg/vpn-sync.sh"
+:local batchText ""
+:local total 0
+
+/container/shell $c cmd=($helper . " begin") no-sh
+
+:foreach entryId in=[/ip/firewall/address-list/find where list="vpnList" and disabled=no] do={
+
+    :local pfx [:tostr [/ip/firewall/address-list/get $entryId address]]
+
+    :if ($pfx ~ "^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+(/[0-9]+){0,1}\$") do={
+
+        :set batchText ($batchText . " " . $pfx)
+        :set total ($total + 1)
+
+        :if ([:len $batchText] > 3000) do={
+            /container/shell $c cmd=($helper . " add" . $batchText) no-sh
+            :set batchText ""
+        }
+    } else={
+        :if ($pfx ~ "^[0-9.]+-[0-9.]+\$") do={
+            :error "IP ranges must be converted to CIDR"
+        }
+    }
+}
+
+:if ([:len $batchText] > 0) do={
+    /container/shell $c cmd=($helper . " add" . $batchText) no-sh
+}
+
+/container/shell $c cmd=($helper . " apply " . $total) no-sh
+
+:put ("Processed addresses: " . $total)

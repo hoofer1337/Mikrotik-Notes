@@ -1,0 +1,45 @@
+# inbound
+[Interface]
+# key
+Address = 10.8.0.1/24
+ListenPort = 25565
+DNS = 1.1.1.1, 1.0.0.1
+MTU = 1280
+PostUp = iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o AMNEZIAWG -j MASQUERADE
+PostUp = iptables -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+PostDown = iptables -t nat -D POSTROUTING -s 10.8.0.0/24 -o AMNEZIAWG -j MASQUERADE
+PostDown = iptables -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+# obfs params
+
+[Peer]
+# 2 keys
+AllowedIPs = 10.8.0.2/32
+
+
+# outbound (client)
+
+[Interface]
+Address = 10.8.1.5/32
+DNS = 1.1.1.1, 1.0.0.1
+# key and obfs
+# Add IP masquerading
+PostUp = iptables -t nat -A POSTROUTING -o %i -j MASQUERADE
+# Del IP masquerading
+PostDown = iptables -t nat -D POSTROUTING -o %i -j MASQUERADE
+
+# Add clamp mss to pmtu
+PostUp = iptables -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+# Del clamp mss to pmtu
+PostDown = iptables -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+
+# route over other table
+# 101 or aux1 table is table for outbound
+Table = awg
+PostUp = ip rule add priority 320 iif awg0 lookup 101
+PostDown = ip rule del priority 320 iif awg0 lookup 101
+
+[Peer]
+# 2 keys
+AllowedIPs = 0.0.0.0/0, ::/0
+# endpoint and keep alive settings
+
