@@ -89,7 +89,6 @@ Domain-имена в `address-list` сами не являются IP-маршр
 ```routeros
 /ip/firewall/address-list/print where list="vpnList"
 /system/script/run SyncVpnList
-/container/shell awg-box cmd="ip -4 route show table 101" no-sh
 ```
 
 Если до синхронизации таблица 101 не существует и `ip route show table 101` пишет `FIB table does not exist`, это нормально. **После успешной** синхронизации в ней должны появиться выбранные маршруты через `exit-tun`.
