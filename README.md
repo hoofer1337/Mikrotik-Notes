@@ -40,34 +40,41 @@ PostDown = ip rule del priority 320 iif awg0 lookup 101
 В `System → Scripts` создайте скрипт `SyncVpnList`, вставьте код ниже. **Поменяйте только три переменные** в начале: имя контейнера, имя списка RouterOS и имя *клиентского AWG-интерфейса*, которое совпадает с названием `exit-tun.conf` без `.conf`.
 
 ```routeros
-:local containerName "awg-box"
-:local listName "vpnList"
-:local clientIf "exit-tun"
-:local syncPath "/etc/amnezia/amneziawg/vpn-sync.sh"
+# container name setup
+:local c "amneziawg-mikrotik"
+:local helper "/bin/sh /etc/amnezia/amneziawg/vpn-sync.sh"
+:local batchText ""
+:local total 0
 
-:local containerId [/container find where name=$containerName]
-:if ([:len $containerId] != 1) do={ :error "AWG container not found" }
+/container/shell $c cmd=($helper . " begin") no-sh
 
-/container/shell $containerId cmd=("sh " . $syncPath . " begin") no-sh
+:foreach entryId in=[/ip/firewall/address-list/find where list="vpnList" and disabled=no] do={
 
-:local count 0
-:foreach item in=[/ip/firewall/address-list/find where list=$listName and disabled=no] do={
-    :local addr [/ip/firewall/address-list/get $item address]
-    # Only IPv4-like characters. Domains and IPv6 are deliberately skipped.
-    # RouterOS \$ is the literal regex end anchor inside the string.
-    :if ($addr ~ "^[0-9][0-9./]*\$") do={
-        /container/shell $containerId cmd=("sh " . $syncPath . " add " . $addr) no-sh
-        :set count ($count + 1)
+    :local pfx [:tostr [/ip/firewall/address-list/get $entryId address]]
+
+    :if ($pfx ~ "^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+(/[0-9]+){0,1}\$") do={
+
+        :set batchText ($batchText . " " . $pfx)
+        :set total ($total + 1)
+
+        :if ([:len $batchText] > 3000) do={
+            /container/shell $c cmd=($helper . " add" . $batchText) no-sh
+            :set batchText ""
+        }
+    } else={
+        :if ($pfx ~ "^[0-9.]+-[0-9.]+\$") do={
+            :error "IP ranges must be converted to CIDR"
+        }
     }
 }
 
-:if ($count = 0) do={
-    :log warning "SyncVpnList: no IPv4 entries; old Linux routes preserved"
-    :error "SyncVpnList: empty resolved IPv4 list"
+:if ([:len $batchText] > 0) do={
+    /container/shell $c cmd=($helper . " add" . $batchText) no-sh
 }
-/container/shell $containerId cmd=("sh " . $syncPath . " apply " . $clientIf) no-sh
-:log info ("SyncVpnList: submitted " . $count . " IPv4 routes")
-:put ("Processed IPv4 entries: " . $count)
+
+/container/shell $c cmd=($helper . " apply " . $total) no-sh
+
+:put ("Processed addresses: " . $total)
 ```
 
 Здесь символ `\$` в редакторе RouterOS должен остаться **одной обратной косой чертой и долларом** — он экранирует `$` как конец регулярного выражения. Это устраняет прежнюю ошибку `syntax error (line … column …)`.
