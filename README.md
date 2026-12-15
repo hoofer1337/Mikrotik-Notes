@@ -1,63 +1,39 @@
 <img width="768" height="680" alt="image" src="https://github.com/user-attachments/assets/cc3d5e31-300d-4722-9eaf-684aa63d7c5c" />
 <br>
+Обе конфигурации в 1 контейнер!
 Конфигурация AWG-сервера: `server-tun.conf`
 Сохраните рабочие ключи, Endpoint, AWG-параметры и `Address` своего внешнего сервера. Внесите ключевые изменения:
 
 ```ini
-[Interface]
-Address = 10.8.0.1/24
-ListenPort = 25565
-PrivateKey = <SERVER_PRIVATE_KEY>
-MTU = 1280
-# Сюда перенести рабочие параметры Jc/Jmin/Jmax/S1/S2/S3/S4/H1/H2/H3/H4.
-
-# Трафик клиентов, уходящий к MikroTik, маскируем IP-адресом VETH:
-PostUp = iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o awg-veth -j MASQUERADE
-PostDown = iptables -t nat -D POSTROUTING -s 10.8.0.0/24 -o awg-veth -j MASQUERADE
-
-# MSS для TCP:
+PostUp = iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o AMNEZIAWG -j MASQUERADE
 PostUp = iptables -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+PostDown = iptables -t nat -D POSTROUTING -s 10.8.0.0/24 -o AMNEZIAWG -j MASQUERADE
 PostDown = iptables -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
-
-# Только пересылаемые пакеты, поступившие с этого AWG-интерфейса:
-PostUp = ip rule add priority 320 iif %i lookup 101
-PostDown = ip rule del priority 320 iif %i lookup 101 || true
-
-[Peer]
-PublicKey = <REMOTE_CLIENT_PUBLIC_KEY>
-PresharedKey = <REMOTE_CLIENT_PRESHARED_KEY_IF_USED>
-AllowedIPs = 10.8.0.2/32
 ```
 
-Замените `awg-veth`, адреса, порт и ключи.
+Замените `awg-veth` (обычно AMNEZIAWG), адреса, порт и ключи.
 
 Конфигурация исходящего AWG-клиента: `exit-tun.conf`
 
 Сохраните рабочие ключи, Endpoint, AWG-параметры и `Address` своего внешнего сервера. Внесите ключевые изменения:
 
 ```ini
-[Interface]
-Address = 10.8.1.5/32
-PrivateKey = <UPSTREAM_CLIENT_PRIVATE_KEY>
-# Перенесите согласованные J*, S*, H* и другие параметры вашего AWG-клиента.
-
-# Не создаём автоматический default route в main или отдельной VPN-таблице:
-Table = off
-
-# NAT к внешнему VPN; %i = имя интерфейса из имени этого .conf:
+# Add IP masquerading
 PostUp = iptables -t nat -A POSTROUTING -o %i -j MASQUERADE
+# Del IP masquerading
 PostDown = iptables -t nat -D POSTROUTING -o %i -j MASQUERADE
 
-[Peer]
-PublicKey = <UPSTREAM_SERVER_PUBLIC_KEY>
-PresharedKey = <UPSTREAM_PRESHARED_KEY_IF_USED>
-AllowedIPs = 0.0.0.0/0
-Endpoint = <UPSTREAM_HOST>:<UPSTREAM_PORT>
-PersistentKeepalive = 25
+# Add clamp mss to pmtu
+PostUp = iptables -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+# Del clamp mss to pmtu
+PostDown = iptables -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+
+# route over other table
+# 101 or aux1 table is table for outbound
+Table = awg
+PostUp = ip rule add priority 320 iif awg0 lookup 101
+PostDown = ip rule del priority 320 iif awg0 lookup 101
 ```
-
-`Table = off` означает, что **клиентский AWG не добавляет default route**. Нужные назначения будут отдельно добавляться в таблицу `101` скриптом. В исходной конфигурации было `Table = awg` и устаревшее `iif AMNEZIAWG2`: удалите старые `PostUp`/`PostDown`, работающие с `AMNEZIAWG2` или направляющие **весь трафик** в VPN. Для IPv6 эта инструкция не настраивает split routing: сначала используйте только IPv4 и отдельно определите политику IPv6/утечек.
-
 
 ## 6. Скрипт RouterOS: `SyncVpnList`
 
